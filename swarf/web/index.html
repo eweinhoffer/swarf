@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Swarf</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="brand">Swarf</div>
+    <div class="connection">
+      <select id="port" aria-label="Machine port"></select>
+      <button id="refresh" class="quiet" title="Look for machines again">↻</button>
+      <button id="connect">Connect</button>
+    </div>
+    <div class="chips">
+      <span id="chip-state" class="chip">Not connected</span>
+      <span id="chip-home" class="chip">Not homed</span>
+      <span id="chip-estop" class="chip hidden">E-stop</span>
+      <span id="chip-lid" class="chip hidden">Lid open</span>
+      <span id="chip-sim" class="chip sim hidden">Simulated mill</span>
+    </div>
+    <button id="stop" class="stop" title="Controlled stop. For emergencies, use the red E-stop on the mill.">
+      Stop<small>not an E-stop</small>
+    </button>
+  </header>
+
+  <div id="message" class="message hidden" role="status"></div>
+
+  <main>
+    <section class="panel machine">
+      <h2>Machine</h2>
+      <div class="dro">
+        <div class="dro-head"><span>Work position</span>
+          <span class="units"><button data-units="mm" class="on">mm</button><button data-units="in">in</button></span>
+        </div>
+        <div class="dro-row"><b>X</b><span id="wx">—</span><small id="mx"></small></div>
+        <div class="dro-row"><b>Y</b><span id="wy">—</span><small id="my"></small></div>
+        <div class="dro-row"><b>Z</b><span id="wz">—</span><small id="mz"></small></div>
+        <div class="dro-note">Small numbers: machine position</div>
+      </div>
+      <div class="buttons">
+        <button id="home" class="primary">Home</button>
+        <button id="loading">Loading position</button>
+        <button id="origin">Back to start</button>
+      </div>
+      <h3>Work origin</h3>
+      <p class="hint">Move the tool over the corner of your material, then set it as the job's origin.</p>
+      <div class="buttons">
+        <button id="set-xy">Set X Y origin here</button>
+        <button id="set-z">Set Z zero here</button>
+        <button id="probe-z">Touch off Z</button>
+      </div>
+      <p class="hint">Touch off Z lowers the tool until it touches the material and sets Z zero
+        there. For copper board, clip the probe lead to the copper first.</p>
+    </section>
+
+    <section class="panel jog">
+      <h2>Jog</h2>
+      <div class="jog-modes" id="jog-modes"></div>
+      <div class="pad">
+        <button class="j y-plus" data-axis="y" data-dir="1">Y+</button>
+        <button class="j x-minus" data-axis="x" data-dir="-1">X−</button>
+        <button class="j x-plus" data-axis="x" data-dir="1">X+</button>
+        <button class="j y-minus" data-axis="y" data-dir="-1">Y−</button>
+        <button class="j z-plus" data-axis="z" data-dir="1">Z+</button>
+        <button class="j z-minus" data-axis="z" data-dir="-1">Z−</button>
+      </div>
+      <p class="hint" id="jog-hint">Hold a button to move; let go to stop.</p>
+    </section>
+
+    <section class="panel job">
+      <h2>Job</h2>
+      <label class="file">
+        <input type="file" id="file" accept=".nc,.gcode,.ngc,.tap,.txt">
+        <span>Open G-code file…</span>
+      </label>
+      <div id="job-name" class="job-name"></div>
+      <ul id="job-issues" class="issues"></ul>
+      <canvas id="preview" width="640" height="480" aria-label="Toolpath preview"></canvas>
+      <div class="job-facts" id="job-facts"></div>
+      <div class="progress"><div id="progress-bar"></div></div>
+      <div class="buttons">
+        <button id="run" class="primary">Run job</button>
+        <button id="pause">Pause</button>
+        <button id="resume">Resume</button>
+      </div>
+    </section>
+  </main>
+
+  <details class="log">
+    <summary>Machine log</summary>
+    <pre id="log"></pre>
+  </details>
+
+  <script src="app.js"></script>
+</body>
+</html>

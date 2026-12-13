@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "swarf"
+dynamic = ["version"]
+description = "Open PCB milling and G-code control from your browser."
+readme = "README.md"
+license = { text = "GPL-3.0-or-later" }
+requires-python = ">=3.9"
+dependencies = []
+classifiers = [
+    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+]
+
+[project.scripts]
+swarf = "swarf.server:main"
+
+[tool.setuptools]
+packages = ["swarf"]
+
+[tool.setuptools.dynamic]
+version = { attr = "swarf.__version__" }
+
+[tool.setuptools.package-data]
+swarf = ["web/*"]

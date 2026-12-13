@@ -1,0 +1,18 @@
+# Machine logs: they contain the control board's hardware ID.
+logs/
+captures/
+
+# Local, untracked notes.
+AGENTS.private.md
+private/
+research_notes/
+
+# Python and editors.
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.venv/
+.DS_Store
+.claude/
