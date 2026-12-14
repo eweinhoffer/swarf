@@ -11,7 +11,8 @@ let jogMode = "hold"; // "hold" or a step size in the current units
 let preview = [];
 let previewName = "";   // set by the planner when showing a job that isn't loaded yet
 let fit = localStorage.getItem("swarf.fit") || "job";
-let lastMessage = "";
+let lastSeq = null;     // the server's message counter, so repeated messages show again
+let toastTimer = null;
 
 // ---------------------------------------------------------------- server calls
 async function post(path, body = {}) {
@@ -23,16 +24,37 @@ async function post(path, body = {}) {
   return data;
 }
 
-function act(path, body) {
-  return post(path, body).catch((e) => showMessage(e.message, true));
+// Send a command. While it runs, the button looks busy and `working` (if given) shows at
+// the bottom of the window; the server's own message then says how it went.
+async function act(path, body, btn, working) {
+  const seq = state.message_seq;
+  if (btn) btn.classList.add("working");
+  if (working) showMessage(working, false, true);
+  try {
+    const res = await post(path, body);
+    if (working && state.message_seq === seq && !state.activity) showMessage("");
+    return res;
+  } catch (e) {
+    showMessage(e.message, true);
+  } finally {
+    if (btn) btn.classList.remove("working");
+  }
 }
 
-function showMessage(text, bad = false) {
+// A note at the bottom of the window. Good news fades after a few seconds, problems stay
+// longer, and "working" notes stay until something replaces them. Click to close.
+function showMessage(text, bad = false, busy = false) {
   const el = $("message");
+  clearTimeout(toastTimer);
   el.textContent = text;
   el.classList.toggle("hidden", !text);
   el.classList.toggle("bad", bad);
+  el.classList.toggle("busy", busy);
+  // Restart the slide-in so a repeated note is noticed.
+  el.style.animation = "none"; void el.offsetWidth; el.style.animation = "";
+  if (text && !busy) toastTimer = setTimeout(() => el.classList.add("hidden"), bad ? 15000 : 5000);
 }
+$("message").onclick = () => $("message").classList.add("hidden");
 
 // ---------------------------------------------------------------- ports
 async function loadPorts() {
@@ -55,7 +77,7 @@ $("refresh").onclick = loadPorts;
 $("connect").onclick = () => {
   if (state.connected) return act("/api/disconnect");
   showMessage("Connecting…");
-  act("/api/connect", { port: $("port").value }).then(() => showMessage(""));
+  act("/api/connect", { port: $("port").value }, $("connect"));
 };
 
 // ---------------------------------------------------------------- units and position
@@ -136,21 +158,21 @@ document.addEventListener("visibilitychange", jogUp);
 
 // ---------------------------------------------------------------- buttons
 $("stop").onclick = () => { jogUp(); act("/api/stop"); };
-$("home").onclick = () => act("/api/home");
-$("loading").onclick = () => act("/api/loading");
-$("origin").onclick = () => act("/api/origin");
-$("set-xy").onclick = () => act("/api/set-origin", { axes: "xy" });
-$("set-z").onclick = () => {
-  if (confirm("Set Z zero at the current tool tip height?")) act("/api/set-origin", { axes: "z" });
+$("home").onclick = (e) => act("/api/home", {}, e.currentTarget, "Homing…");
+$("loading").onclick = (e) => act("/api/loading", {}, e.currentTarget, "Moving to the loading position…");
+$("origin").onclick = (e) => act("/api/origin", {}, e.currentTarget, "Moving back to the work origin…");
+$("set-xy").onclick = (e) => act("/api/set-origin", { axes: "xy" }, e.currentTarget);
+$("set-z").onclick = (e) => {
+  if (confirm("Set Z zero at the current tool tip height?")) act("/api/set-origin", { axes: "z" }, e.currentTarget);
 };
-$("probe-z").onclick = () => {
+$("probe-z").onclick = (e) => {
   if (confirm("The tool will move down slowly (up to 20 mm) until it touches, then set Z zero " +
               "there. The spindle stays off. Is the probe clip on the copper, and is your hand " +
-              "near the E-stop?")) act("/api/probe-z");
+              "near the E-stop?")) act("/api/probe-z", {}, e.currentTarget, "Touching off…");
 };
-$("run").onclick = () => act("/api/job/run");
-$("pause").onclick = () => act("/api/pause");
-$("resume").onclick = () => act("/api/resume");
+$("run").onclick = (e) => act("/api/job/run", {}, e.currentTarget, "Starting the job…");
+$("pause").onclick = (e) => act("/api/pause", {}, e.currentTarget);
+$("resume").onclick = (e) => act("/api/resume", {}, e.currentTarget);
 
 $("file").onchange = async (e) => {
   const file = e.target.files[0];
@@ -158,8 +180,10 @@ $("file").onchange = async (e) => {
   const text = await file.text();
   e.target.value = "";
   try {
+    showMessage(`Checking ${file.name}…`, false, true);
     const res = await post("/api/job/load", { name: file.name, text });
     showIssues(res);
+    if (!res.errors?.length) showMessage(`Loaded ${file.name}. Check the preview, then press Run job.`);
     const data = await fetch("/api/job/preview").then((r) => r.json());
     preview = data.preview;
     drawPreview();
@@ -215,7 +239,7 @@ function drawPreview() {
   ctx.fillStyle = "#efece6"; ctx.strokeStyle = "#c9c4ba";
   ctx.fillRect(X(bed.x0), Y(bed.y1), (bed.x1 - bed.x0) * s, (bed.y1 - bed.y0) * s);
   ctx.strokeRect(X(bed.x0), Y(bed.y1), (bed.x1 - bed.x0) * s, (bed.y1 - bed.y0) * s);
-  // Work origin cross
+  // Work origin: the + (see the legend under the preview)
   ctx.strokeStyle = "#1f6f5c"; ctx.lineWidth = 1.5;
   ctx.beginPath(); ctx.moveTo(X(0) - 8, Y(0)); ctx.lineTo(X(0) + 8, Y(0)); ctx.moveTo(X(0), Y(0) - 8); ctx.lineTo(X(0), Y(0) + 8); ctx.stroke();
 
@@ -260,10 +284,20 @@ function render() {
   $("port").disabled = on;
   if (on) $("port").value = s.sim ? "sim" : s.port;
   const doing = { homing: "Homing…", move: "Moving…", jog: "Jogging…", "jog-hold": "Jogging…", probe: "Probing…", job: "Running job…" };
-  chip("chip-state", on ? (doing[s.activity] || s.stat_name) : "Not connected", on ? "" : "bad");
+  const jobPaused = s.activity === "job" && s.job && s.job.state === "paused";
+  chip("chip-state", on ? (jobPaused ? "Job paused" : doing[s.activity] || s.stat_name) : "Not connected", on ? "" : "bad");
   chip("chip-home", s.homed ? "Homed" : "Not homed", s.homed ? "good" : "warn", on);
   chip("chip-estop", s.estop & 1 ? "E-stop pressed" : "E-stop not cleared", "bad", on && !!s.estop);
-  chip("chip-lid", "Lid open: spindle blocked", "warn", on && s.lid_open);
+  const lid = on && (s.lid_open || s.spindle_locked);
+  chip("chip-lid", s.lid_open ? "Lid open" : "Spindle power returning…", "warn", lid);
+  chip("chip-spindle", `Spindle ${Math.round(s.spindle || 0)} rpm`, "spin", on && s.spindle > 0);
+  const banner = $("lid-banner");
+  banner.classList.toggle("hidden", !(lid || s.lid_paused));
+  banner.classList.toggle("bad", !!s.lid_paused);
+  banner.textContent = s.lid_paused
+    ? "The lid opened during the job: it's paused and the spindle is off. Press Stop, then run the job again."
+    : s.lid_open ? "Lid open: the spindle is off and won't start. Moves still work."
+      : "Lid closed. Spindle power comes back in a few seconds.";
   chip("chip-sim", "Simulated mill", "sim", on && s.sim);
 
   for (const a of ["x", "y", "z"]) {
@@ -280,8 +314,10 @@ function render() {
   const job = s.job;
   $("run").disabled = !ready || !job || job.state === "running";
   $("pause").disabled = !(s.activity === "job" && s.stat === 5);
-  $("resume").disabled = !(s.activity === "job" && s.hold);
+  $("resume").disabled = !(s.activity === "job" && s.hold) || !!s.lid_paused;
   $("stop").disabled = !on;
+  $("spindle-on").disabled = !idle || s.lid_open || s.spindle_locked;
+  $("spindle-off").disabled = !on || s.activity === "job" || !!s.estop;
 
   if (job) {
     $("job-name").textContent = `${job.name} — ${job.state}${job.error ? `: ${job.error}` : ""}`;
@@ -299,11 +335,24 @@ function render() {
     $("job-facts").textContent = "";
     $("progress-bar").style.width = "0";
   }
-  if (s.message !== undefined && s.message !== lastMessage) {
-    lastMessage = s.message;
-    showMessage(s.message, /E-stop|Lost|rejected|refused|Timed out|stuck|doesn't fit|Close the lid/.test(s.message));
+  if (s.message_seq !== undefined && s.message_seq !== lastSeq) {
+    const first = lastSeq === null;  // don't replay an old message when the page opens
+    lastSeq = s.message_seq;
+    // The lid banner already says what a lid message would.
+    if (!first && s.message && !/^The lid opened/.test(s.message)) {
+      showMessage(s.message, /E-stop|Lost|rejected|refused|Timed out|stuck|doesn't fit|Close the lid|Couldn't/.test(s.message));
+      if (/zero set/.test(s.message)) {
+        const dro = document.querySelector(".dro");
+        dro.classList.add("flash");
+        clearTimeout(dro.flashTimer);
+        dro.flashTimer = setTimeout(() => dro.classList.remove("flash"), 1200);
+      }
+    }
   }
-  $("log").textContent = (s.log || []).join("\n");
+  const log = $("log");
+  const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
+  log.textContent = (s.log || []).join("\n");
+  if (atEnd) log.scrollTop = log.scrollHeight;
   drawPreview();
 }
 

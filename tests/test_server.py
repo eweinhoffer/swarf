@@ -116,6 +116,21 @@ class ServerTests(unittest.TestCase):
         res, raw = self.call("POST", "/api/jog/step", {"axis": "x", "mm": 1})
         self.assertEqual(res.status, 409)  # not homed
         self.assertIn(b"Home", raw)
+        res, raw = self.call("POST", "/api/console", {"line": '{"sys":null}'})
+        self.assertEqual(res.status, 200, raw)
+        self.assertEqual(json.loads(raw)["reply"]["sys"]["fb"], 101.14)
+        res, _ = self.call("POST", "/api/console", {"line": "!"})
+        self.assertEqual(res.status, 409)
+        res, raw = self.call("POST", "/api/spindle/on", {"rpm": 12000})
+        self.assertEqual(res.status, 200, raw)
+        res, _ = self.call("POST", "/api/spindle/off", {})
+        self.assertEqual(res.status, 200)
+        res, raw = self.call("POST", "/api/console", {"line": '{"saf":0}'})
+        self.assertEqual(res.status, 409)
+        self.assertIn(b"stays on", raw)
+        self.assertEqual(self.app.sim.saf, 1)
+        res, _ = self.call("POST", "/api/settings/interlock", {"on": False})
+        self.assertEqual(res.status, 404)
         time.sleep(0.1)
 
 

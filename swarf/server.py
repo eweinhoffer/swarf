@@ -69,6 +69,19 @@ class App:
                 m.disconnect()
                 raise
             self.machine = m
+            # The lid interlock always stays on. If other software (or an older Swarf) left
+            # the firmware's own interlock off, turn it back on.
+            if m.info.get("saf") == 0:
+                try:
+                    m.enable_firmware_interlock()
+                except MachineError as e:
+                    m.message = f"Couldn't turn the mill's lid interlock back on: {e}"
+
+    def sim_lid(self, body):
+        """Open or close the simulated mill's lid (for trying the interlock; simulator only)."""
+        if not self.sim:
+            raise MachineError("Only the simulated mill has a pretend lid.")
+        self.sim.set_lid(bool(body.get("open")))
 
     def disconnect(self):
         if self.machine:
@@ -160,6 +173,10 @@ def make_handler(app, port):
         "/api/jog/stop": lambda b: app.need().jog_stop(),
         "/api/jog/step": lambda b: app.need().jog_step(axis_of(b), float(b.get("mm", 0))),
         "/api/job/run": lambda b: app.need().run_job(),
+        "/api/spindle/on": lambda b: app.need().spindle_on(b.get("rpm")),
+        "/api/spindle/off": lambda b: app.need().spindle_off(),
+        "/api/console": lambda b: app.need().console(b.get("line", "")),
+        "/api/sim/lid": app.sim_lid,
         "/api/board/load": app.load_board,
         "/api/board/toolpaths": app.make_toolpaths,
         "/api/board/use": app.use_job,
@@ -286,8 +303,11 @@ def main(argv=None):
     ap.add_argument("--connect", help="serial port to connect at start, or 'sim' for the simulated mill")
     ap.add_argument("--log-dir", default=str(Path.cwd() / "logs"),
                     help="where to save machine logs (default ./logs; they contain the board's ID)")
+    ap.add_argument("--settings-dir", help="folder for the tool library "
+                    "(default: your user settings folder)")
     args = ap.parse_args(argv)
-    app = App(log_dir=args.log_dir)
+    sd = Path(args.settings_dir) if args.settings_dir else None
+    app = App(log_dir=args.log_dir, tools_path=sd / "tools.json" if sd else None)
     if args.connect:
         app.connect(args.connect)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(app, args.port))
