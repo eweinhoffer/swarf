@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The web service must only take commands from its own page on this computer."""
 
+import base64
 import http.client
 import json
 import tempfile
@@ -9,14 +10,18 @@ import time
 import unittest
 from http.server import ThreadingHTTPServer
 
+from pathlib import Path
+
 from swarf.server import App, make_handler
+
+BLINKY = Path(__file__).resolve().parent.parent / "examples" / "blinky"
 
 
 class ServerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.logs = tempfile.TemporaryDirectory()
-        cls.app = App(log_dir=cls.logs.name)
+        cls.app = App(log_dir=cls.logs.name, tools_path=f"{cls.logs.name}/tools.json")
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), None)
         cls.port = cls.server.server_address[1]
         cls.server.RequestHandlerClass = make_handler(cls.app, cls.port)
@@ -78,6 +83,27 @@ class ServerTests(unittest.TestCase):
         res, raw = self.call("POST", "/api/connect", {"port": "/dev/no-such-machine"})
         self.assertEqual(res.status, 409)
         self.assertIn(b"isn't there", raw)
+
+    def test_board_upload_toolpaths_and_tool_library(self):
+        files = [{"name": p.name, "data": base64.b64encode(p.read_bytes()).decode()}
+                 for p in sorted(BLINKY.glob("blinky*")) if p.suffix != ".py"]
+        res, raw = self.call("POST", "/api/board/load", {"files": files})
+        self.assertEqual(res.status, 200, raw)
+        body = json.loads(raw)
+        self.assertEqual(body["board"]["holes"], 12)
+        self.assertTrue(body["svg"]["top"].startswith("<svg"))
+        res, raw = self.call("POST", "/api/board/toolpaths", {"options": {"trace_depth": 0.08}})
+        self.assertEqual(res.status, 200, raw)
+        self.assertEqual(len(json.loads(raw)["jobs"]), 2)
+        res, raw = self.call("GET", "/api/tools")
+        tools = json.loads(raw)["tools"]
+        tools[0]["feed"] = 400
+        res, raw = self.call("POST", "/api/tools/save", {"tools": tools})
+        self.assertEqual(res.status, 200, raw)
+        res, raw = self.call("POST", "/api/tools/save", {"tools": [{"name": "x", "rpm": 99999}]})
+        self.assertEqual(res.status, 409)
+        res, raw = self.call("POST", "/api/board/load", {"files": [{"name": "a.gbr", "data": "%%%"}]})
+        self.assertEqual(res.status, 409)
 
     def test_simulator_session_and_job_check(self):
         res, _ = self.call("POST", "/api/connect", {"port": "sim"})

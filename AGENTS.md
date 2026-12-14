@@ -14,6 +14,13 @@ If an untracked `AGENTS.private.md` exists next to this file, read it too.
   browser screen in `swarf/web/` talks to it.
 - `swarf/g2core.py`: the g2core driver (connection, status, homing, jogging, jobs).
 - `swarf/gcode.py`: checks and cleans G-code before it is sent, and builds the preview.
+- PCB CAM: `swarf/board.py` (board model, file detection), `swarf/gerber.py` (Gerber and
+  Excellon), `swarf/kicad.py` (`.kicad_pcb`), `swarf/geometry.py` (shapes, raster, contours),
+  `swarf/cam.py` (isolation, holes, outline, G-code) and `swarf/tools.py` (tool library, saved
+  in the user's settings folder, never in the repo).
+- `examples/blinky/`: a made-up demo board used by the tests and screenshots; regenerate it
+  with `make_blinky.py`. Don't commit real users' board designs.
+- `docs/screenshots/`: README pictures, taken against the simulated mill.
 - `swarf/sim.py`: a simulated Othermill Pro on a pseudo-terminal, used by the tests and by
   the "Simulated mill" choice on the screen.
 - `tests/`: `python3 -m unittest discover -s tests -t .` Run it before every commit; it

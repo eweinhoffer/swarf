@@ -9,16 +9,25 @@ feeds and speeds are based on the ones the Bantam Tools app uses. Other G-code m
 
 Swarf is an independent project, not affiliated with or endorsed by Bantam Tools.
 
+![Swarf milling a demo board on the simulated mill](docs/screenshots/swarf-overview.png)
+
 ## What it does today
 
-- Connect over USB, home, jog (hold to move, or fixed steps in mm or inches), and go to the
-  loading position.
-- Set the job's origin on your material.
-- Open a G-code file, check it, preview it on the bed, and run it with pause, resume and stop.
+- **Set up:** connect over USB, home, jog (hold to move, or fixed steps in mm or inches), go
+  to the loading position, set the origin on your material, and touch off Z on the copper.
+- **Plan:** open a circuit board (Gerber and drill files, a .zip of them, or a KiCad
+  `.kicad_pcb`) and Swarf makes the toolpaths: isolation around the copper, holes and the
+  board outline, one job per tool. It warns where a tool is too wide to fit between copper
+  and suggests one that fits. Or open G-code from other CAM software.
+- **Tool library:** feeds and speeds per cutter, with defaults based on the ones the Bantam
+  Tools app uses, editable and saved on your computer.
+- **Mill:** check, preview and run a job with pause, resume and stop.
 - Try everything on a built-in simulated mill, no machine needed.
 
-Not yet: probing, tool changes mid-job, or turning board files (Gerbers) into toolpaths.
-Until then, make G-code with other CAM software, using one file per tool.
+Not yet: two-sided boards (flip alignment), tool changes inside one job, and measuring
+material thickness with the probe.
+
+![The tool library](docs/screenshots/tool-library.png)
 
 ## Quick start
 
@@ -33,23 +42,27 @@ python3 -m swarf
 Open http://127.0.0.1:8765/ in your browser. Pick your machine from the list, or
 "Simulated mill" to try Swarf without one, then press Connect.
 
-To install it as a `swarf` command instead: `python3 -m pip install .`
+`examples/blinky/` has a small demo board (Gerber and drill files) to try the planner with,
+and `examples/demo-board.nc` is a ready-made G-code job.
 
-`examples/demo-board.nc` is a small job to try. Run it in the air first.
+To install it as a `swarf` command instead: `python3 -m pip install .`
 
 ## Milling a board
 
 1. Close any other machine software: only one program can use the USB port.
 2. Connect, then Home.
-3. Put in the tool, fix your material to the bed, and jog the tool tip to the material's
-   front-left corner. Press **Set X Y origin here**.
-4. Lower the tool until it just touches the surface, and press **Set Z zero here**.
-5. Open your G-code file. Swarf lists anything it won't send and shows the job on the bed.
-6. Close the lid and press **Run job**.
+3. Fix your material to the bed with double-sided tape. Open your board files in **Plan**,
+   check the warnings, and press **Make toolpaths**.
+4. Put in the first job's tool. Jog the tool tip over the material's lower-left corner and
+   press **Set X Y here**. Clip the probe lead to the copper and press **Touch off Z**.
+5. **Load** job 1, close the lid and press **Run job**. Run it in the air first (set Z a few
+   mm above the copper) if you're not sure.
+6. For the next job, change the tool, touch off Z again, then load and run it.
 
 Swarf refuses jobs that would leave the machine's travel, files with codes this firmware
 handles badly (reverse spindle, cutter compensation, canned cycles, offset changes, more than
-one tool), and starting a spindle job with the lid open.
+one tool), and starting a spindle job with the lid open. Measure your material: holes and the
+outline are cut to its thickness plus 0.05 mm.
 
 ## Safety
 
