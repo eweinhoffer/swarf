@@ -260,7 +260,8 @@ function render() {
   $("port").disabled = on;
   if (on) $("port").value = s.sim ? "sim" : s.port;
   const doing = { homing: "Homing…", move: "Moving…", jog: "Jogging…", "jog-hold": "Jogging…", probe: "Probing…", job: "Running job…" };
-  chip("chip-state", on ? (doing[s.activity] || s.stat_name) : "Not connected", on ? "" : "bad");
+  const jobPaused = s.activity === "job" && s.job && s.job.state === "paused";
+  chip("chip-state", on ? (jobPaused ? "Job paused" : doing[s.activity] || s.stat_name) : "Not connected", on ? "" : "bad");
   chip("chip-home", s.homed ? "Homed" : "Not homed", s.homed ? "good" : "warn", on);
   chip("chip-estop", s.estop & 1 ? "E-stop pressed" : "E-stop not cleared", "bad", on && !!s.estop);
   const lid = on && s.interlock && (s.lid_open || s.spindle_locked);
