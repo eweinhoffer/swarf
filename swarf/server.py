@@ -9,6 +9,7 @@ the mill.
 """
 
 import argparse
+import base64
 import json
 import mimetypes
 import threading
@@ -17,8 +18,13 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import serialport
+from . import gcode, serialport
+from .board import BoardError, load_board
+from .cam import CamError, make_jobs
 from .g2core import G2Core, MachineError
+from .gerber import GerberError
+from .kicad import KicadError
+from .tools import Library, ToolError
 
 WEB = Path(__file__).resolve().parent / "web"
 MAX_UPLOAD = 20 * 1024 * 1024
@@ -27,9 +33,12 @@ MAX_UPLOAD = 20 * 1024 * 1024
 class App:
     """Holds the one machine connection the screens share."""
 
-    def __init__(self, log_dir=None):
+    def __init__(self, log_dir=None, tools_path=None):
         self.machine = None
         self.sim = None
+        self.library = Library(tools_path)
+        self.board = None
+        self.cam = None       # the latest toolpaths made from self.board
         self.log_dir = Path(log_dir) if log_dir else None
         self.lock = threading.Lock()
 
@@ -78,6 +87,46 @@ class App:
             raise MachineError("Not connected.")
         return self.machine
 
+    # ---- boards and toolpaths (these work without a machine)
+    def load_board(self, body):
+        files = body.get("files")
+        if not isinstance(files, list) or not files:
+            raise BoardError("Choose your board files first.")
+        decoded = []
+        for f in files[:64]:
+            try:
+                decoded.append((str(f.get("name", "file"))[:200], base64.b64decode(str(f.get("data", "")), validate=True)))
+            except (ValueError, AttributeError):
+                raise BoardError("A file didn't upload properly.")
+        self.board = load_board(decoded)
+        self.cam = None
+        return {"board": self.board.summary(),
+                "svg": {"top": self.board.svg("top"), "bottom": self.board.svg("bottom", mirror=True)}}
+
+    def make_toolpaths(self, body):
+        if not self.board:
+            raise BoardError("Open a board first.")
+        options = body.get("options") if isinstance(body.get("options"), dict) else {}
+        result = make_jobs(self.board, options, self.library.tools())
+        for job in result["jobs"]:
+            check = gcode.check(job["gcode"])
+            job["estimate_s"] = round(check["estimate_s"])
+            job["lines"] = len(check["lines"])
+            job["preview"] = check["preview"]
+        self.cam = result
+        return {"jobs": result["jobs"], "warnings": result["warnings"], "stats": result["stats"],
+                "size": result["size"]}
+
+    def use_job(self, body):
+        if not self.cam:
+            raise BoardError("Make toolpaths first.")
+        try:
+            job = self.cam["jobs"][int(body.get("index", -1))]
+        except (IndexError, ValueError, TypeError):
+            raise BoardError("No such job.")
+        check = self.need().load_job(job["name"] + ".nc", job["gcode"])
+        return {k: v for k, v in check.items() if k not in ("lines", "preview")}
+
     def snapshot(self):
         if not self.machine:
             return {"connected": False, "version": 0, "sim": False}
@@ -111,6 +160,11 @@ def make_handler(app, port):
         "/api/jog/stop": lambda b: app.need().jog_stop(),
         "/api/jog/step": lambda b: app.need().jog_step(axis_of(b), float(b.get("mm", 0))),
         "/api/job/run": lambda b: app.need().run_job(),
+        "/api/board/load": app.load_board,
+        "/api/board/toolpaths": app.make_toolpaths,
+        "/api/board/use": app.use_job,
+        "/api/tools/save": lambda b: {"tools": app.library.save(b.get("tools"))},
+        "/api/tools/reset": lambda b: {"tools": app.library.reset()},
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -150,6 +204,8 @@ def make_handler(app, port):
                 return self._events()
             if path == "/api/ports":
                 return self._json(200, {"ports": serialport.list_ports()})
+            if path == "/api/tools":
+                return self._json(200, {"tools": app.library.tools()})
             if path == "/api/job/preview":
                 job = app.machine.job if app.machine else None
                 return self._json(200, {"preview": job.check["preview"] if job else []})
@@ -214,9 +270,9 @@ def make_handler(app, port):
                     return self._json(200, {"ok": not check["errors"], **result})
                 if path not in routes:
                     return self._json(404, {"error": "Not found"})
-                routes[path](body)
-                return self._json(200, {"ok": True})
-            except MachineError as e:
+                result = routes[path](body)
+                return self._json(200, {"ok": True, **(result if isinstance(result, dict) else {})})
+            except (MachineError, BoardError, CamError, ToolError, GerberError, KicadError) as e:
                 return self._json(409, {"error": str(e)})
             except (OSError, ValueError, TypeError) as e:
                 return self._json(500, {"error": f"{type(e).__name__}: {e}"})

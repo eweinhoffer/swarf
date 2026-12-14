@@ -9,6 +9,8 @@ let state = { connected: false };
 let units = localStorage.getItem("swarf.units") || "mm";
 let jogMode = "hold"; // "hold" or a step size in the current units
 let preview = [];
+let previewName = "";   // set by the planner when showing a job that isn't loaded yet
+let fit = localStorage.getItem("swarf.fit") || "job";
 let lastMessage = "";
 
 // ---------------------------------------------------------------- server calls
@@ -69,6 +71,7 @@ document.querySelectorAll(".units button").forEach((b) => {
     document.querySelectorAll(".units button").forEach((x) => x.classList.toggle("on", x === b));
     buildJogModes();
     render();
+    document.dispatchEvent(new Event("swarf-units"));
   };
 });
 
@@ -173,7 +176,7 @@ function showIssues(res) {
   if (res.errors?.length) {
     preview = [];
     drawPreview();
-    showMessage("The file has problems Swarf won't send to the mill. See the list under Job.", true);
+    showMessage("The file has problems Swarf won't send to the mill. See the list under Mill.", true);
   }
 }
 
@@ -193,10 +196,21 @@ function drawPreview() {
   const off = state.machine && state.work && state.machine.x !== null && state.work.x !== null
     ? { x: state.machine.x - state.work.x, y: state.machine.y - state.work.y } : { x: 0, y: 0 };
   const bed = { x0: lim.x.min - off.x, x1: lim.x.max - off.x, y0: lim.y.min - off.y, y1: lim.y.max - off.y };
+  let view = bed;
+  if (fit === "job" && preview.length) {
+    view = { x0: 0, x1: 0, y0: 0, y1: 0 };  // the job plus the origin
+    for (const [x0, y0, x1, y1] of preview) {
+      view.x0 = Math.min(view.x0, x0, x1); view.x1 = Math.max(view.x1, x0, x1);
+      view.y0 = Math.min(view.y0, y0, y1); view.y1 = Math.max(view.y1, y0, y1);
+    }
+    const m = Math.max(view.x1 - view.x0, view.y1 - view.y0) * 0.08 + 1;
+    view = { x0: view.x0 - m, x1: view.x1 + m, y0: view.y0 - m, y1: view.y1 + m };
+  }
   const pad = 14;
-  const s = Math.min((w - 2 * pad) / (bed.x1 - bed.x0), (h - 2 * pad) / (bed.y1 - bed.y0));
-  const X = (x) => pad + (x - bed.x0) * s;
-  const Y = (y) => h - pad - (y - bed.y0) * s;
+  const s = Math.min((w - 2 * pad) / (view.x1 - view.x0), (h - 2 * pad) / (view.y1 - view.y0));
+  const ox = (w - s * (view.x1 - view.x0)) / 2, oy = (h - s * (view.y1 - view.y0)) / 2;
+  const X = (x) => ox + (x - view.x0) * s;
+  const Y = (y) => h - oy - (y - view.y0) * s;
 
   ctx.fillStyle = "#efece6"; ctx.strokeStyle = "#c9c4ba";
   ctx.fillRect(X(bed.x0), Y(bed.y1), (bed.x1 - bed.x0) * s, (bed.y1 - bed.y0) * s);
@@ -221,6 +235,15 @@ function drawPreview() {
   }
 }
 window.addEventListener("resize", drawPreview);
+document.querySelectorAll(".view-toggle button").forEach((b) => {
+  b.classList.toggle("on", b.dataset.fit === fit);
+  b.onclick = () => {
+    fit = b.dataset.fit;
+    localStorage.setItem("swarf.fit", fit);
+    document.querySelectorAll(".view-toggle button").forEach((x) => x.classList.toggle("on", x === b));
+    drawPreview();
+  };
+});
 
 // ---------------------------------------------------------------- live state
 function chip(id, text, cls, show = true) {
@@ -271,7 +294,8 @@ function render() {
     const doneLines = job.state === "done" ? job.total : job.line || 0;
     $("progress-bar").style.width = `${job.total ? (100 * doneLines) / job.total : 0}%`;
   } else {
-    $("job-name").textContent = "";
+    $("job-name").textContent = previewName
+      ? `Preview: ${previewName}. Press Load to send it to the mill.` : "No job loaded yet.";
     $("job-facts").textContent = "";
     $("progress-bar").style.width = "0";
   }
