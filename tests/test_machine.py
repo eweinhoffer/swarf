@@ -205,18 +205,14 @@ class MachineTests(unittest.TestCase):
             self.m.spindle_on(40000)
         self.m.spindle_off()
 
-    def test_interlock_off_lets_the_spindle_run_with_the_lid_open(self):
-        self.m.set_interlock(False)
-        self.assertEqual(self.sim.saf, 0)
-        self.sim.set_lid(True)
-        time.sleep(0.1)
-        self.assertFalse(self.m.snapshot()["lid_open"])
-        self.m.spindle_on(10000)
-        wait_for(lambda: self.m.state.get("sps") == 10000, 5, "spindle on")
-        self.m.spindle_off()
-        self.m.set_interlock(True)
+    def test_the_lid_interlock_stays_on(self):
+        with self.assertRaises(MachineError):
+            self.m.console('{"saf":0}')
         self.assertEqual(self.sim.saf, 1)
-        self.assertTrue(self.m.snapshot()["lid_open"])
+        self.assertEqual(self.m.console('{"saf":null}')["reply"], {"saf": 1})
+        self.sim.saf = 0  # as if other software had turned it off
+        self.m.enable_firmware_interlock()
+        self.assertEqual(self.sim.saf, 1)
 
     def test_console(self):
         self.assertIn("fb", str(self.m.console('{"sys":null}')["reply"]))

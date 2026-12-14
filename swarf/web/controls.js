@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Spindle buttons, the G-code console and the settings dialog.
+// Spindle buttons and the G-code console.
 "use strict";
 
 // ---------------------------------------------------------------- spindle
@@ -34,34 +34,4 @@ $("console-line").onkeydown = (e) => {
   e.preventDefault();
   recallAt = Math.max(0, Math.min(sent.length, recallAt + (e.key === "ArrowUp" ? -1 : 1)));
   e.target.value = sent[recallAt] || "";
-};
-
-// ---------------------------------------------------------------- settings
-function showSettings() {
-  $("set-interlock").checked = state.interlock !== false;
-  const fw = state.fw_interlock;
-  $("settings-note").textContent = !state.connected ? "Saved now, and set on the mill when you connect."
-    : fw === null || fw === undefined ? "This mill's firmware has no interlock setting: Swarf can only turn its own checks off."
-      : `The mill's own interlock is ${fw ? "on" : "off"}.`;
-}
-
-function settingsRender() {
-  if ($("settings-dialog").open) showSettings();
-}
-
-$("open-settings").onclick = () => { showSettings(); $("settings-dialog").showModal(); };
-$("set-interlock").onchange = async (e) => {
-  const on = e.target.checked;
-  if (!on && !confirm("Turn the lid interlock off?\n\nThe spindle will be able to run with the lid open. "
-      + "Keep hands clear and wear eye protection.")) {
-    e.target.checked = true;
-    return;
-  }
-  try {
-    await post("/api/settings/interlock", { on });
-  } catch (err) {
-    e.target.checked = !on;
-    showMessage(err.message, true);
-  }
-  setTimeout(showSettings, 300);
 };

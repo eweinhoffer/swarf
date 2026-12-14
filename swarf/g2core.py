@@ -17,7 +17,9 @@ Firmware behaviour this driver relies on (Othermill Pro, g2core build 101):
   "safe" bit 1 = lid open now, bit 2 = spindle power locked out (its controller takes about
   5 s to restart after the lid closes). If the lid opens during a job the firmware holds
   and cuts spindle power; Swarf also holds, and won't resume because the spindle is off.
-- "saf" (a setting) turns the firmware's interlock on (1) or off (0).
+- "saf" (a setting) turns the firmware's interlock on (1) or off (0). On the Othermill Pro
+  the lid still cuts spindle power with saf 0 (seen on a real mill), so it is wired in
+  hardware too. Swarf keeps saf at 1 and doesn't let the console change it.
 """
 
 import collections
@@ -88,6 +90,16 @@ class Job:
 
 
 class G2Core:
+    @property
+    def message(self):
+        return self._message
+
+    @message.setter
+    def message(self, text):
+        # Count every message, so the screen shows a repeated one (setting X Y twice) again.
+        self._message = text
+        self.message_seq = getattr(self, "message_seq", 0) + 1
+
     def __init__(self, path, log_path=None):
         self.path = path
         self.fd = None
@@ -103,7 +115,6 @@ class G2Core:
         self.message = ""
         self.position_trusted = False
         self.job = None
-        self.interlock_checks = True   # Swarf's own lid checks (the lid interlock setting)
         self.lid_paused = False        # the running job was held because the lid opened
         self.version = 0        # bumps on every change, for the screen
         self.recent = collections.deque(maxlen=200)
@@ -327,8 +338,6 @@ class G2Core:
     def _lid_opened(self, was_spinning):
         """Lid opened. The firmware cuts spindle power; make sure nothing keeps feeding, and
         that the spindle doesn't start again by itself when the lid closes."""
-        if not self.interlock_checks:
-            return
         s = self.state
         if s.get("estp") or s.get("stat") == 12:
             return  # never send a hold during an E-stop shutdown
@@ -549,7 +558,9 @@ class G2Core:
             self._require_idle()
         self._send("G10 L20 P2 " + " ".join(f"{a.upper()}0" for a in axes))
         self.request('{"sr":null}')
-        self.message = f"Work origin set for {', '.join(a.upper() for a in axes)}."
+        where = ", ".join(f"{a.upper()} {self.state.get('mpo' + a, 0):.3f}" for a in axes)
+        self.message = (f"{' '.join(a.upper() for a in axes)} zero set here "
+                        f"(machine {where} mm). The + in the Mill view marks it.")
 
     def probe_z(self, max_mm=PROBE_MAX_MM):
         """Lower the tool until it touches the material (or bed), then set Z zero there.
@@ -696,7 +707,7 @@ class G2Core:
 
     def _spindle_allowed(self):
         safe = self.state.get("safe", 0)
-        if self.interlock_checks and safe & 3:
+        if safe & 3:
             raise MachineError("Close the lid: the spindle won't run with it open"
                                + (", and its power takes about 5 s to come back." if safe & 2 else "."))
 
@@ -748,21 +759,20 @@ class G2Core:
                         raise MachineError("This spindle only turns one way: use M3.")
                     if re.search(r"M0*3(?!\d)", up):
                         self._spindle_allowed()
+                elif re.search(r'"saf"\s*:', line):
+                    raise MachineError("The lid interlock stays on.")
         reply, status = self._line(line)
         return {"reply": reply, "status": status,
                 "status_text": self._status_text(status) if status else "ok"}
 
-    def set_interlock(self, on):
-        """Turn the lid interlock on or off: the firmware's (if it has the setting) and Swarf's."""
+    def enable_firmware_interlock(self):
+        """Turn the firmware's lid interlock back on if something left it off."""
         with self.cv:
             self._require_idle(homed=False)
-        if self.info.get("saf") is not None:
-            reply = self.request('{"saf":%d}' % (1 if on else 0))
-            self.info["saf"] = reply.get("saf", 1 if on else 0)
+        reply = self.request('{"saf":1}')
+        self.info["saf"] = reply.get("saf", 1)
         with self.cv:
-            self.interlock_checks = bool(on)
-            self.message = ("Lid interlock on." if on else
-                            "Lid interlock OFF: the spindle can run with the lid open. Keep hands clear.")
+            self.message = "The mill's lid interlock was off, so Swarf turned it back on."
             self._bump()
 
     def pause(self):
@@ -845,13 +855,12 @@ class G2Core:
                 "homed": bool(self.position_trusted), "estop": s.get("estp", 0),
                 "lid_open": bool(s.get("safe", 0) & 1), "hold": s.get("hold", 0),
                 "spindle_locked": bool(s.get("safe", 0) & 2),
-                "interlock": self.interlock_checks, "fw_interlock": self.info.get("saf"),
                 "lid_paused": self.lid_paused,
                 "machine": {a: s.get("mpo" + a) for a in AXES},
                 "work": {a: s.get("pos" + a) for a in AXES},
                 "coord": {1: "G54", 2: "G55"}.get(s.get("coor"), "machine"),
                 "feed": s.get("feed"), "spindle": s.get("sps"),
-                "activity": self.activity, "message": self.message,
+                "activity": self.activity, "message": self.message, "message_seq": self.message_seq,
                 "limits": self.limits, "info": self.info,
                 "job": dict(self.job.summary(), line=s.get("line", 0)) if self.job else None,
                 "log": list(self.recent)[-40:],

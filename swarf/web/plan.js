@@ -28,13 +28,12 @@ function toBase64(buf) {
 async function openBoard(fileList) {
   const files = [...fileList];
   if (!files.length) return;
-  showMessage("Reading board files…");
+  showMessage("Reading board files…", false, true);
   try {
     const payload = [];
     for (const f of files) payload.push({ name: f.name, data: toBase64(await f.arrayBuffer()) });
     const res = await post("/api/board/load", { files: payload });
     showBoard(res);
-    showMessage("");
     await makeToolpaths();
   } catch (e) {
     showMessage(e.message, true);
@@ -130,6 +129,7 @@ async function makeToolpaths() {
   const btn = $("make");
   btn.disabled = true;
   btn.textContent = "Working…";
+  showMessage("Making toolpaths…", false, true);
   try {
     const res = await post("/api/board/toolpaths", { options: readOptions() });
     camJobs = res.jobs;
@@ -149,6 +149,10 @@ async function makeToolpaths() {
     if (!res.warnings.length) list.append(Object.assign(document.createElement("li"), { className: "ok", textContent: "Every gap between copper is wide enough for the tool." }));
     renderJobs();
     if (camJobs.length) selectJob(0);
+    showMessage(camJobs.length
+      ? `Made ${camJobs.length} toolpath${camJobs.length > 1 ? "s" : ""}. Press Load on the first one to send it to step 3.`
+      : "Nothing to cut: tick traces, holes or outline.", !camJobs.length);
+    $("cam-jobs").scrollIntoView({ block: "nearest", behavior: "smooth" });
   } catch (e) {
     showMessage(e.message, true);
   } finally {

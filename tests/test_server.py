@@ -125,16 +125,12 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(res.status, 200, raw)
         res, _ = self.call("POST", "/api/spindle/off", {})
         self.assertEqual(res.status, 200)
-        # The interlock setting is saved and set on the mill again at the next connect.
-        res, _ = self.call("POST", "/api/settings/interlock", {"on": False})
-        self.assertEqual(res.status, 200)
-        self.call("POST", "/api/connect", {"port": "sim"})
-        self.assertEqual(self.app.sim.saf, 0)
-        self.assertFalse(self.app.snapshot()["interlock"])
-        res, _ = self.call("POST", "/api/settings/interlock", {"on": "yes"})
+        res, raw = self.call("POST", "/api/console", {"line": '{"saf":0}'})
         self.assertEqual(res.status, 409)
-        self.call("POST", "/api/settings/interlock", {"on": True})
+        self.assertIn(b"stays on", raw)
         self.assertEqual(self.app.sim.saf, 1)
+        res, _ = self.call("POST", "/api/settings/interlock", {"on": False})
+        self.assertEqual(res.status, 404)
         time.sleep(0.1)
 
 

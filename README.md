@@ -73,9 +73,7 @@ outline are cut to its thickness plus 0.05 mm.
 - After an E-stop, Swarf won't move the machine until it has been homed again.
 - **Lid interlock:** the spindle won't start with the lid open. If the lid opens during a job,
   the mill cuts spindle power and Swarf pauses the job; press Stop and run it again. Moves
-  still work with the lid open. Settings can turn the interlock off (Swarf's checks and the
-  mill's own) for work that won't fit under a closed lid. A red "Lid interlock OFF" stays in
-  the header while it's off.
+  still work with the lid open. The interlock can't be turned off.
 - Swarf only accepts connections from the same computer, and ignores commands from other
   websites.
 
@@ -84,18 +82,16 @@ outline are cut to its thickness plus 0.05 mm.
 - **"in use by another program"**: close other machine software, then connect again.
 - **"Not allowed to open"** on Linux: `sudo usermod -aG dialout $USER`, then log out and in.
 - **No machine in the list**: check the cable and power, then press ↻.
-- `--settings-dir FOLDER` keeps the tool library and settings in another folder.
+- `--settings-dir FOLDER` keeps the tool library in another folder.
 - Machine logs are saved in `logs/`. They include the control board's ID, so don't post them
   publicly without removing it.
 
 ## Development
 
-```
-python3 -m unittest discover -s tests -t .
-```
-
-The tests use the simulated mill, so they need no hardware. See `AGENTS.md` for the layout
-and rules.
+Run `python3 -m swarf --connect sim` to work against the simulated mill, and
+`python3 -m unittest discover -s tests -t .` for the tests (no hardware needed). See
+[CONTRIBUTING.md](CONTRIBUTING.md) for how to help, and `AGENTS.md` for the code layout and
+safety rules.
 
 ## License
 

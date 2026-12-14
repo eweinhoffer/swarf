@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <div class="top">
   <header>
     <div class="brand">Swarf</div>
     <div class="connection">
@@ -21,11 +22,9 @@
       <span id="chip-estop" class="chip hidden">E-stop</span>
       <span id="chip-lid" class="chip hidden">Lid open</span>
       <span id="chip-spindle" class="chip spin hidden">Spindle on</span>
-      <span id="chip-interlock" class="chip bad hidden">Lid interlock OFF</span>
       <span id="chip-sim" class="chip sim hidden">Simulated mill</span>
     </div>
     <button id="open-tools" class="ghost">Tool library</button>
-    <button id="open-settings" class="ghost">Settings</button>
     <span class="units" role="group" aria-label="Units">
       <button data-units="mm" class="on">mm</button><button data-units="in">in</button>
     </span>
@@ -35,7 +34,7 @@
   </header>
 
   <div id="lid-banner" class="lid-banner hidden" role="alert"></div>
-  <div id="message" class="message hidden" role="status"></div>
+  </div>
 
   <main>
     <section class="panel setup">
@@ -144,6 +143,13 @@
           <button data-fit="job" class="on">Job</button><button data-fit="bed">Whole bed</button>
         </span>
       </div>
+      <div class="legend" aria-label="What the preview shows">
+        <span><i class="k-origin"></i>Work origin (X0 Y0)</span>
+        <span><i class="k-tool"></i>Tool, now</span>
+        <span><i class="k-cut"></i>Cuts</span>
+        <span><i class="k-move"></i>Moves above the board</span>
+        <span><i class="k-bed"></i>Machine bed</span>
+      </div>
       <div class="job-facts" id="job-facts"></div>
       <div class="progress"><div id="progress-bar"></div></div>
       <div class="buttons">
@@ -167,22 +173,6 @@
     <p class="hint">Sends one line to the mill and shows its reply in the log. Moves need homing
       first. Use the buttons for pause (!), resume (~) and stop. ↑ and ↓ recall earlier lines.</p>
   </details>
-
-  <dialog id="settings-dialog">
-    <form method="dialog">
-      <h2>Settings</h2>
-      <label class="switch"><input type="checkbox" id="set-interlock"> <b>Lid interlock</b></label>
-      <p class="hint"><b>On (recommended):</b> the spindle won't start with the lid open. If the
-        lid opens during a job, Swarf pauses it and the mill cuts spindle power. Moves work with
-        the lid open either way.</p>
-      <p class="hint"><b>Off:</b> Swarf skips these checks and asks the mill to turn off its own
-        interlock, so the spindle runs with the lid open. Only for work that won't fit under a
-        closed lid. Keep hands, hair and sleeves clear, and wear eye protection. The E-stop
-        always works.</p>
-      <p class="hint" id="settings-note"></p>
-      <div class="buttons spread"><span></span><button value="close" class="primary">Done</button></div>
-    </form>
-  </dialog>
 
   <dialog id="tools-dialog">
     <form method="dialog" id="tools-form">
@@ -209,6 +199,8 @@
       </div>
     </form>
   </dialog>
+
+  <div id="message" class="toast hidden" role="status" title="Click to close"></div>
 
   <script src="app.js"></script>
   <script src="plan.js"></script>
