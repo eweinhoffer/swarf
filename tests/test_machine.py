@@ -164,6 +164,75 @@ class MachineTests(unittest.TestCase):
         self.idle()
         self.assertEqual(self.m.job.state, "stopped")
 
+    # ------------------------------------------------------------ lid, spindle, console
+    def long_job(self):
+        self.home()
+        self.place_origin()
+        self.m.load_job("long.nc", "G21\nM3 S16500\nG0 X0 Y0 Z1\nG1 Z-0.1 F100\n" + "G1 X40 F60\nG1 X0\n" * 3)
+        self.m.run_job()
+        wait_for(lambda: self.m.state.get("stat") == 5 and self.m.state.get("sps"), 10, "cutting")
+
+    def test_lid_opening_mid_job_holds_and_cuts_the_spindle(self):
+        self.long_job()
+        n = len(self.sim.received)
+        self.sim.set_lid(True)
+        wait_for(lambda: self.m.state.get("hold"), 5, "hold")
+        self.assertIn("!", self.sent_since(n))
+        self.assertEqual(self.m.state["sps"], 0)
+        x = self.m.state["mpox"]
+        time.sleep(0.3)
+        self.assertAlmostEqual(self.m.state["mpox"], x, places=3)
+        self.assertTrue(self.m.snapshot()["lid_paused"])
+        self.sim.set_lid(False)
+        with self.assertRaises(MachineError):
+            self.m.resume()  # the spindle is off: resuming would cut without it
+        self.m.stop()
+        self.idle()
+        self.assertEqual(self.m.job.state, "stopped")
+        self.m.jog_step("x", 3)  # moves work again after the stop
+        self.assertEqual(self.m.state.get("hold"), 0)
+
+    def test_spindle_buttons_and_lid(self):
+        self.m.spindle_on(12000)  # works before homing: the spindle doesn't move an axis
+        wait_for(lambda: self.m.state.get("sps") == 12000, 5, "spindle on")
+        n = len(self.sim.received)
+        self.sim.set_lid(True)
+        wait_for(lambda: self.m.state.get("sps") == 0, 5, "spindle cut")
+        wait_for(lambda: "M5" in self.sent_since(n), 5, "Swarf's own spindle off")
+        with self.assertRaises(MachineError):
+            self.m.spindle_on(12000)
+        with self.assertRaises(MachineError):
+            self.m.spindle_on(40000)
+        self.m.spindle_off()
+
+    def test_interlock_off_lets_the_spindle_run_with_the_lid_open(self):
+        self.m.set_interlock(False)
+        self.assertEqual(self.sim.saf, 0)
+        self.sim.set_lid(True)
+        time.sleep(0.1)
+        self.assertFalse(self.m.snapshot()["lid_open"])
+        self.m.spindle_on(10000)
+        wait_for(lambda: self.m.state.get("sps") == 10000, 5, "spindle on")
+        self.m.spindle_off()
+        self.m.set_interlock(True)
+        self.assertEqual(self.sim.saf, 1)
+        self.assertTrue(self.m.snapshot()["lid_open"])
+
+    def test_console(self):
+        self.assertIn("fb", str(self.m.console('{"sys":null}')["reply"]))
+        self.assertEqual(self.m.console("G21")["status"], 0)
+        self.assertIn("not supported", self.m.console("G99")["status_text"])
+        for bad in ("!", "~", "%", "$saf=0", "M4 S10000", "G0 X5", "a\x04", "G0 Y1" * 50):
+            with self.assertRaises(MachineError, msg=bad):
+                self.m.console(bad)
+        self.home()
+        self.m.console("G0 G53 X5")
+        wait_for(lambda: abs(self.m.state["mpox"] - 5) < 1e-3, 10, "console move")
+        self.sim.set_lid(True)
+        time.sleep(0.1)
+        with self.assertRaises(MachineError):
+            self.m.console("M3 S12000")
+
     # ------------------------------------------------------------ probing
     def test_touch_off_sets_z_zero_on_the_surface(self):
         self.home()

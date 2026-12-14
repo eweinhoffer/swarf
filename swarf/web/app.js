@@ -263,7 +263,17 @@ function render() {
   chip("chip-state", on ? (doing[s.activity] || s.stat_name) : "Not connected", on ? "" : "bad");
   chip("chip-home", s.homed ? "Homed" : "Not homed", s.homed ? "good" : "warn", on);
   chip("chip-estop", s.estop & 1 ? "E-stop pressed" : "E-stop not cleared", "bad", on && !!s.estop);
-  chip("chip-lid", "Lid open: spindle blocked", "warn", on && s.lid_open);
+  const lid = on && s.interlock && (s.lid_open || s.spindle_locked);
+  chip("chip-lid", s.lid_open ? "Lid open" : "Spindle power returning…", "warn", lid);
+  chip("chip-spindle", `Spindle ${Math.round(s.spindle || 0)} rpm`, "spin", on && s.spindle > 0);
+  chip("chip-interlock", "Lid interlock OFF", "bad", s.interlock === false);
+  const banner = $("lid-banner");
+  banner.classList.toggle("hidden", !(lid || s.lid_paused));
+  banner.classList.toggle("bad", !!s.lid_paused);
+  banner.textContent = s.lid_paused
+    ? "The lid opened during the job: it's paused and the spindle is off. Press Stop, then run the job again."
+    : s.lid_open ? "Lid open: the spindle is off and won't start. Moves still work."
+      : "Lid closed. Spindle power comes back in a few seconds.";
   chip("chip-sim", "Simulated mill", "sim", on && s.sim);
 
   for (const a of ["x", "y", "z"]) {
@@ -280,8 +290,10 @@ function render() {
   const job = s.job;
   $("run").disabled = !ready || !job || job.state === "running";
   $("pause").disabled = !(s.activity === "job" && s.stat === 5);
-  $("resume").disabled = !(s.activity === "job" && s.hold);
+  $("resume").disabled = !(s.activity === "job" && s.hold) || !!s.lid_paused;
   $("stop").disabled = !on;
+  $("spindle-on").disabled = !idle || (s.interlock && (s.lid_open || s.spindle_locked));
+  $("spindle-off").disabled = !on || s.activity === "job" || !!s.estop;
 
   if (job) {
     $("job-name").textContent = `${job.name} — ${job.state}${job.error ? `: ${job.error}` : ""}`;
@@ -301,9 +313,15 @@ function render() {
   }
   if (s.message !== undefined && s.message !== lastMessage) {
     lastMessage = s.message;
-    showMessage(s.message, /E-stop|Lost|rejected|refused|Timed out|stuck|doesn't fit|Close the lid/.test(s.message));
+    // The lid banner already says what a lid message would.
+    const lidSaid = /^The lid opened/.test(s.message);
+    showMessage(lidSaid ? "" : s.message, /E-stop|Lost|rejected|refused|Timed out|stuck|doesn't fit|Close the lid|OFF/.test(s.message));
   }
-  $("log").textContent = (s.log || []).join("\n");
+  const log = $("log");
+  const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
+  log.textContent = (s.log || []).join("\n");
+  if (atEnd) log.scrollTop = log.scrollHeight;
+  if (typeof settingsRender === "function") settingsRender();
   drawPreview();
 }
 

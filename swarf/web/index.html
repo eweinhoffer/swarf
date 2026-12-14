@@ -20,9 +20,12 @@
       <span id="chip-home" class="chip">Not homed</span>
       <span id="chip-estop" class="chip hidden">E-stop</span>
       <span id="chip-lid" class="chip hidden">Lid open</span>
+      <span id="chip-spindle" class="chip spin hidden">Spindle on</span>
+      <span id="chip-interlock" class="chip bad hidden">Lid interlock OFF</span>
       <span id="chip-sim" class="chip sim hidden">Simulated mill</span>
     </div>
     <button id="open-tools" class="ghost">Tool library</button>
+    <button id="open-settings" class="ghost">Settings</button>
     <span class="units" role="group" aria-label="Units">
       <button data-units="mm" class="on">mm</button><button data-units="in">in</button>
     </span>
@@ -31,6 +34,7 @@
     </button>
   </header>
 
+  <div id="lid-banner" class="lid-banner hidden" role="alert"></div>
   <div id="message" class="message hidden" role="status"></div>
 
   <main>
@@ -68,6 +72,14 @@
         <button id="probe-z">Touch off Z</button>
         <button id="set-z" class="ghost-dark">Set Z here</button>
       </div>
+
+      <h3>Spindle</h3>
+      <div class="spindle">
+        <span class="unit-input"><input id="rpm" value="16500" inputmode="numeric" aria-label="Spindle speed"><i>rpm</i></span>
+        <button id="spindle-on">Spindle on</button>
+        <button id="spindle-off">Off</button>
+      </div>
+      <p class="hint" id="spindle-hint">8,000 to 26,000 rpm. Close the lid first.</p>
     </section>
 
     <section class="panel plan">
@@ -143,10 +155,34 @@
     </section>
   </main>
 
-  <details class="log">
-    <summary>Machine log</summary>
-    <pre id="log"></pre>
+  <details class="log" id="console-box">
+    <summary>Console and machine log</summary>
+    <pre id="log" tabindex="0" aria-label="Machine log"></pre>
+    <form id="console" class="console" autocomplete="off">
+      <span class="prompt" aria-hidden="true">&gt;</span>
+      <input id="console-line" maxlength="200" spellcheck="false" aria-label="Line to send"
+             placeholder='G-code such as G0 G53 Z0, or JSON such as {"sr":null}'>
+      <button type="submit">Send</button>
+    </form>
+    <p class="hint">Sends one line to the mill and shows its reply in the log. Moves need homing
+      first. Use the buttons for pause (!), resume (~) and stop. ↑ and ↓ recall earlier lines.</p>
   </details>
+
+  <dialog id="settings-dialog">
+    <form method="dialog">
+      <h2>Settings</h2>
+      <label class="switch"><input type="checkbox" id="set-interlock"> <b>Lid interlock</b></label>
+      <p class="hint"><b>On (recommended):</b> the spindle won't start with the lid open. If the
+        lid opens during a job, Swarf pauses it and the mill cuts spindle power. Moves work with
+        the lid open either way.</p>
+      <p class="hint"><b>Off:</b> Swarf skips these checks and asks the mill to turn off its own
+        interlock, so the spindle runs with the lid open. Only for work that won't fit under a
+        closed lid. Keep hands, hair and sleeves clear, and wear eye protection. The E-stop
+        always works.</p>
+      <p class="hint" id="settings-note"></p>
+      <div class="buttons spread"><span></span><button value="close" class="primary">Done</button></div>
+    </form>
+  </dialog>
 
   <dialog id="tools-dialog">
     <form method="dialog" id="tools-form">
@@ -176,5 +212,6 @@
 
   <script src="app.js"></script>
   <script src="plan.js"></script>
+  <script src="controls.js"></script>
 </body>
 </html>

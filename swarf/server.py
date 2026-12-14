@@ -24,6 +24,7 @@ from .cam import CamError, make_jobs
 from .g2core import G2Core, MachineError
 from .gerber import GerberError
 from .kicad import KicadError
+from .settings import Settings
 from .tools import Library, ToolError
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -33,10 +34,13 @@ MAX_UPLOAD = 20 * 1024 * 1024
 class App:
     """Holds the one machine connection the screens share."""
 
-    def __init__(self, log_dir=None, tools_path=None):
+    def __init__(self, log_dir=None, tools_path=None, settings_path=None):
         self.machine = None
         self.sim = None
         self.library = Library(tools_path)
+        if settings_path is None and tools_path:
+            settings_path = Path(tools_path).parent / "settings.json"
+        self.settings = Settings(settings_path)
         self.board = None
         self.cam = None       # the latest toolpaths made from self.board
         self.log_dir = Path(log_dir) if log_dir else None
@@ -69,6 +73,31 @@ class App:
                 m.disconnect()
                 raise
             self.machine = m
+            # Match the mill to the saved lid interlock setting (turning it back on if
+            # something else left it off).
+            want = self.settings.get("interlock")
+            if not want or m.info.get("saf") == 0:
+                try:
+                    m.set_interlock(want)
+                except MachineError as e:
+                    m.message = f"Couldn't set the lid interlock: {e}"
+            if not want:
+                m.message = "Lid interlock is OFF (see Settings). The spindle can run with the lid open."
+
+    def set_interlock(self, body):
+        on = body.get("on")
+        if not isinstance(on, bool):
+            raise MachineError("Say on or off.")
+        if self.machine and self.machine.connected:
+            self.machine.set_interlock(on)
+        self.settings.set("interlock", on)
+        return {"interlock": on}
+
+    def sim_lid(self, body):
+        """Open or close the simulated mill's lid (for trying the interlock; simulator only)."""
+        if not self.sim:
+            raise MachineError("Only the simulated mill has a pretend lid.")
+        self.sim.set_lid(bool(body.get("open")))
 
     def disconnect(self):
         if self.machine:
@@ -129,7 +158,8 @@ class App:
 
     def snapshot(self):
         if not self.machine:
-            return {"connected": False, "version": 0, "sim": False}
+            return {"connected": False, "version": 0, "sim": False,
+                    "interlock": self.settings.get("interlock")}
         snap = self.machine.snapshot()
         snap["sim"] = self.sim is not None
         return snap
@@ -160,6 +190,11 @@ def make_handler(app, port):
         "/api/jog/stop": lambda b: app.need().jog_stop(),
         "/api/jog/step": lambda b: app.need().jog_step(axis_of(b), float(b.get("mm", 0))),
         "/api/job/run": lambda b: app.need().run_job(),
+        "/api/spindle/on": lambda b: app.need().spindle_on(b.get("rpm")),
+        "/api/spindle/off": lambda b: app.need().spindle_off(),
+        "/api/console": lambda b: app.need().console(b.get("line", "")),
+        "/api/settings/interlock": app.set_interlock,
+        "/api/sim/lid": app.sim_lid,
         "/api/board/load": app.load_board,
         "/api/board/toolpaths": app.make_toolpaths,
         "/api/board/use": app.use_job,
@@ -286,8 +321,12 @@ def main(argv=None):
     ap.add_argument("--connect", help="serial port to connect at start, or 'sim' for the simulated mill")
     ap.add_argument("--log-dir", default=str(Path.cwd() / "logs"),
                     help="where to save machine logs (default ./logs; they contain the board's ID)")
+    ap.add_argument("--settings-dir", help="folder for the tool library and settings "
+                    "(default: your user settings folder)")
     args = ap.parse_args(argv)
-    app = App(log_dir=args.log_dir)
+    sd = Path(args.settings_dir) if args.settings_dir else None
+    app = App(log_dir=args.log_dir, tools_path=sd / "tools.json" if sd else None,
+              settings_path=sd / "settings.json" if sd else None)
     if args.connect:
         app.connect(args.connect)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(app, args.port))

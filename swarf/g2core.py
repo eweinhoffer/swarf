@@ -14,6 +14,10 @@ Firmware behaviour this driver relies on (Othermill Pro, g2core build 101):
 - {"jog":0} arrives a moment before the status report that says the machine is idle.
 - Swarf's Stop is a controlled stop (Ctrl-D, "kill job"). It is not an E-stop.
 - The lid/window interlock only blocks the spindle; moves are allowed with it open.
+  "safe" bit 1 = lid open now, bit 2 = spindle power locked out (its controller takes about
+  5 s to restart after the lid closes). If the lid opens during a job the firmware holds
+  and cuts spindle power; Swarf also holds, and won't resume because the spindle is off.
+- "saf" (a setting) turns the firmware's interlock on (1) or off (0).
 """
 
 import collections
@@ -52,6 +56,10 @@ PROBE_MAX_MM = 20.0         # furthest the touch-off probe goes down
 PROBE_FAST, PROBE_SLOW = 150, 25   # mm/min: find the surface, then touch it gently
 PROBE_BACKOFF = 0.5         # mm to lift between the two touches
 PROBE_RETRACT = 2.0         # mm above the surface after a touch-off
+RPM_MIN, RPM_MAX = 8000, 26000
+CONSOLE_MAX = 200           # longest console line
+# Console lines that move an axis: refused until the machine is homed.
+MOVES = re.compile(r"(?<![A-Z])[XYZA]\s*[-+.\d]|G\s*0*(28|38|53)\b")
 
 
 class MachineError(Exception):
@@ -95,6 +103,8 @@ class G2Core:
         self.message = ""
         self.position_trusted = False
         self.job = None
+        self.interlock_checks = True   # Swarf's own lid checks (the lid interlock setting)
+        self.lid_paused = False        # the running job was held because the lid opened
         self.version = 0        # bumps on every change, for the screen
         self.recent = collections.deque(maxlen=200)
         self._estops = 0
@@ -122,6 +132,10 @@ class G2Core:
         self.request('{"sr":null}')
         sys_info = self.request('{"sys":null}').get("sys", {})
         self.info = {k: sys_info.get(k) for k in ("fb", "fv", "fbc", "hp", "hv")}
+        try:
+            self.info["saf"] = self.request('{"saf":null}').get("saf")
+        except MachineError:
+            self.info["saf"] = None  # firmware without the setting
         for axis in AXES:
             a = self.request('{"%s":null}' % axis).get(axis, {})
             self.limits[axis] = {"min": a.get("tn"), "max": a.get("tm"), "jog_max": a.get("jm")}
@@ -274,7 +288,11 @@ class G2Core:
         if sr.get("hold") in (7, 10):
             # Right after a kill this report can carry the move's target as the position.
             sr = {k: v for k, v in sr.items() if not k.startswith(("mpo", "pos"))}
+        was_open = self.state.get("safe", 0) & 1
+        was_spinning = self.state.get("sps", 0)
         self.state.update(sr)
+        if self.state.get("safe", 0) & 1 and not was_open:
+            self._lid_opened(was_spinning)
         if sr.get("home") == 0 or sr.get("estp"):
             self.position_trusted = False
 
@@ -306,11 +324,38 @@ class G2Core:
         if status and entry is not None and entry["key"] is None and self.activity == "job":
             self._fail_job(f"The mill rejected line '{entry['line']}': {self._status_text(status)}")
 
+    def _lid_opened(self, was_spinning):
+        """Lid opened. The firmware cuts spindle power; make sure nothing keeps feeding, and
+        that the spindle doesn't start again by itself when the lid closes."""
+        if not self.interlock_checks:
+            return
+        s = self.state
+        if s.get("estp") or s.get("stat") == 12:
+            return  # never send a hold during an E-stop shutdown
+        if self.activity == "job" and self.job and self.job.state in ("running", "paused"):
+            self.job.state = "paused"
+            self.lid_paused = True
+            self.message = ("The lid opened, so the job is paused and the spindle is off. "
+                            "Press Stop: a job can't carry on without its spindle.")
+            if s.get("stat") in (5, 8):
+                self._realtime(FEED_HOLD)
+        elif (was_spinning or s.get("sps")) and not self.activity:
+            self.message = "The lid opened, so the spindle was turned off."
+            threading.Thread(target=self._quiet_send, args=("M5",), daemon=True).start()
+
+    def _quiet_send(self, line):
+        try:
+            self._send(line)
+        except MachineError:
+            pass
+
     def _on_error_report(self, er):
         st = er.get("st")
         if st == 5:  # E-stop
             self._estops += 1
             self.position_trusted = False
+            # The status report saying so comes a moment later; don't send anything meanwhile.
+            self.state["estp"] = self.state.get("estp") or 1
             self.message = "E-stop pressed. Release it, then home the machine before moving."
             if self.job and self.job.state in ("running", "paused"):
                 self.job.state, self.job.error = "stopped", "E-stop pressed"
@@ -634,11 +679,91 @@ class G2Core:
             return
         if act == "job":
             self._job_stop.set()
+            self.lid_paused = False
             if self.job:
                 self.job.state, self.job.finished = "stopped", time.time()
         if act or self.state.get("stat") in (5, 6, 8, 9, 10):
             self.message = "Stopped."
             self._kill_and_tidy()
+
+    # ------------------------------------------------------------------ spindle and console
+    def _line(self, line, timeout=10):
+        """Send one line and wait for its reply. Returns (reply, status)."""
+        entry = self._send(line)
+        if not entry["done"].wait(timeout):
+            raise MachineError(f"No reply to {line}")
+        return entry["reply"] or {}, entry["status"] or 0
+
+    def _spindle_allowed(self):
+        safe = self.state.get("safe", 0)
+        if self.interlock_checks and safe & 3:
+            raise MachineError("Close the lid: the spindle won't run with it open"
+                               + (", and its power takes about 5 s to come back." if safe & 2 else "."))
+
+    def spindle_on(self, rpm):
+        try:
+            rpm = int(rpm)
+        except (TypeError, ValueError):
+            raise MachineError("Enter the spindle speed in rpm.")
+        if not RPM_MIN <= rpm <= RPM_MAX:
+            raise MachineError(f"Spindle speed must be {RPM_MIN} to {RPM_MAX} rpm.")
+        with self.cv:
+            self._require_idle(homed=False)
+            self._spindle_allowed()
+        _, status = self._line(f"M3 S{rpm}")
+        if status:
+            raise MachineError(f"Mill refused the spindle: {self._status_text(status)}")
+        self.message = f"Spindle on at {rpm} rpm."
+
+    def spindle_off(self):
+        with self.cv:
+            if not self.connected:
+                raise MachineError("Not connected.")
+            if self.activity == "job":
+                raise MachineError("A job is running: use Stop.")
+            if self.state.get("estp") or self.state.get("stat") == 12:
+                raise MachineError("The E-stop has already cut the spindle.")
+        self._line("M5")
+        self.message = "Spindle off."
+
+    def console(self, text):
+        """Send one line typed in the console and return the mill's reply."""
+        line = str(text).strip()
+        if not line:
+            raise MachineError("Type a G-code line or a {JSON} command.")
+        if len(line) > CONSOLE_MAX or any(ord(c) < 32 or ord(c) > 126 for c in line):
+            raise MachineError(f"Send one line of plain text, at most {CONSOLE_MAX} characters.")
+        if line[0] in "!~%$":
+            raise MachineError("Use the Pause, Resume and Stop buttons instead of !, ~ and %. "
+                               'For settings, send JSON such as {"saf":null}.')
+        query = re.fullmatch(r'\{\s*"[A-Za-z0-9]+"\s*:\s*(null|"")\s*\}', line)
+        if not query:
+            up = re.sub(r"\(.*?\)|;.*", "", line.upper())
+            with self.cv:
+                self._require_idle(homed=False)
+                if not line.startswith("{"):
+                    if MOVES.search(up) and not self.position_trusted:
+                        raise MachineError("Home the machine before moving it from the console.")
+                    if re.search(r"M0*4(?!\d)", up):
+                        raise MachineError("This spindle only turns one way: use M3.")
+                    if re.search(r"M0*3(?!\d)", up):
+                        self._spindle_allowed()
+        reply, status = self._line(line)
+        return {"reply": reply, "status": status,
+                "status_text": self._status_text(status) if status else "ok"}
+
+    def set_interlock(self, on):
+        """Turn the lid interlock on or off: the firmware's (if it has the setting) and Swarf's."""
+        with self.cv:
+            self._require_idle(homed=False)
+        if self.info.get("saf") is not None:
+            reply = self.request('{"saf":%d}' % (1 if on else 0))
+            self.info["saf"] = reply.get("saf", 1 if on else 0)
+        with self.cv:
+            self.interlock_checks = bool(on)
+            self.message = ("Lid interlock on." if on else
+                            "Lid interlock OFF: the spindle can run with the lid open. Keep hands clear.")
+            self._bump()
 
     def pause(self):
         with self.cv:
@@ -656,6 +781,9 @@ class G2Core:
                 raise MachineError("Nothing is paused.")
             if self.state.get("estp") or self.state.get("stat") == 12:
                 raise MachineError("The mill is stopped by its E-stop.")
+            if self.lid_paused:
+                raise MachineError("The lid opened and the spindle stopped, so this job can't "
+                                   "carry on. Press Stop, then run it again.")
             if self.job:
                 self.job.state = "running"
         self._realtime(RESUME)
@@ -680,8 +808,9 @@ class G2Core:
         problems = gcode.travel_problems(job.check["bounds"], offset, self.limits)
         if problems:
             raise MachineError("The job doesn't fit: " + "; ".join(problems))
-        if job.check["uses_spindle"] and self.state.get("safe", 0) & 1:
-            raise MachineError("Close the lid: the spindle won't run with it open.")
+        if job.check["uses_spindle"]:
+            self._spindle_allowed()
+        self.lid_paused = False
         job.sent = job.acked = 0
         job.state, job.error, job.started, job.finished = "running", "", time.time(), None
         self._job_stop.clear()
@@ -715,6 +844,9 @@ class G2Core:
                 "stat": s.get("stat"), "stat_name": STAT_NAMES.get(s.get("stat"), "unknown"),
                 "homed": bool(self.position_trusted), "estop": s.get("estp", 0),
                 "lid_open": bool(s.get("safe", 0) & 1), "hold": s.get("hold", 0),
+                "spindle_locked": bool(s.get("safe", 0) & 2),
+                "interlock": self.interlock_checks, "fw_interlock": self.info.get("saf"),
+                "lid_paused": self.lid_paused,
                 "machine": {a: s.get("mpo" + a) for a in AXES},
                 "work": {a: s.get("pos" + a) for a in AXES},
                 "coord": {1: "G54", 2: "G55"}.get(s.get("coor"), "machine"),

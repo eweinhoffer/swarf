@@ -54,5 +54,10 @@ If an untracked `AGENTS.private.md` exists next to this file, read it too.
 - After an E-stop the reported position is wrong and homing is cleared. Nothing moves until the
   machine is homed again.
 - The lid/window interlock blocks only the spindle. Moves are allowed with it open; jobs that
-  use the spindle won't start with it open.
+  use the spindle won't start with it open. If it opens during a job, Swarf holds the job and
+  sends spindle off, and the job can't be resumed (the spindle has stopped). The interlock
+  setting (on by default) is the user's choice; never turn it off on their behalf, and keep the
+  header warning while it's off. The E-stop handling has no off switch.
+- The console refuses `!`, `~`, `%` and `$` lines (the buttons handle those) and moves before
+  homing. Keep those checks.
 - Firmware details the driver relies on are listed at the top of `swarf/g2core.py`.

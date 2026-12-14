@@ -42,6 +42,21 @@ header {
 .chip.bad { background: var(--bad); }
 .chip.warn { background: var(--warn); }
 .chip.sim { background: #4a3f8c; }
+.chip.spin { background: #c47a3a; }
+
+.lid-banner {
+  margin: 12px 20px 0; padding: 10px 14px; border-radius: 10px; font-weight: 600;
+  background: #fff3d6; border: 1px solid #e0b24c; color: #5c3a00;
+}
+.lid-banner.bad { background: #fde3e0; border-color: #e6968f; color: #7a120c; }
+.spindle { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.spindle input { width: 90px; }
+.console { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.console .prompt { font: 600 14px var(--mono); color: var(--muted); }
+.console input { flex: 1; font: 13px var(--mono); }
+.switch { display: flex; gap: 8px; align-items: center; margin: 10px 0 4px; font-size: 16px; }
+.switch input { width: 18px; height: 18px; }
+#settings-dialog { max-width: 560px; }
 .hidden { display: none !important; }
 .units { display: inline-flex; border: 1px solid #4a4843; border-radius: 8px; overflow: hidden; }
 .units button { border: 0; border-radius: 0; padding: 6px 10px; background: transparent; color: #aaa59b; font-size: 13px; }

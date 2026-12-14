@@ -23,6 +23,9 @@ DEFAULT_FIELDS = ["mpox", "mpoy", "mpoz", "ofsx", "ofsy", "ofsz", "g55x", "g55y"
                   "stat", "coor", "momo", "dist", "home", "mots", "plan", "line", "path", "frmo",
                   "prbe", "safe", "estp", "spc", "hold", "macs", "cycs", "sps"]
 RAPID, HOME_SEARCH, JOG_START, JOG_MAX = 2600.0, 500.0, 209.0, 2000.0
+KNOWN_G = {0, 1, 2, 3, 4, 10, 17, 18, 19, 20, 21, 28, 28.2, 28.3, 30, 38.2, 38.3, 40, 49, 53,
+           54, 55, 56, 57, 58, 59, 61, 61.1, 64, 80, 90, 91, 92, 93, 94}
+KNOWN_M = {0, 1, 2, 3, 5, 6, 7, 8, 9, 30, 100}
 WORD = re.compile(r"([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))")
 
 
@@ -45,6 +48,8 @@ class SimMill:
         self.feed = 0.0
         self.pressed = self.unacked = False
         self.stuck_hold = False
+        self.saf = 1                # firmware interlock setting
+        self.lid = False
         self._kill = threading.Event()
         self._holding = threading.Event()
         self._busy = False
@@ -103,8 +108,22 @@ class SimMill:
             self._report(estp=2 if self.unacked else 0)
 
     def set_lid(self, open_):
+        """Open or close the lid. With the interlock on, opening it cuts spindle power, which
+        comes back about 5 s after it closes. Motion carries on, as on the real mill."""
         with self.lock:
-            self._report(safe=(self.s["safe"] & ~1) | (1 if open_ else 0))
+            self.lid = open_
+            if not self.saf:
+                return
+            if open_:
+                self._report(safe=3, sps=0)
+            else:
+                self._report(safe=self.s["safe"] & ~1)
+                threading.Timer(5.0 / self.speed, self._power_back).start()
+
+    def _power_back(self):
+        with self.lock:
+            if not self.lid and self.saf:
+                self._report(safe=self.s["safe"] & ~2)
 
     # ------------------------------------------------------------------ input
     def _reader(self):
@@ -141,6 +160,7 @@ class SimMill:
                         self._report(stat=4, macs=4, hold=0)
                     return
                 self.planner.clear()
+                self._holding.clear()  # a kill ends any feed hold
                 if self._busy:
                     self._kill.set()
                 else:
@@ -189,6 +209,15 @@ class SimMill:
                                       "jm": 400 if key == "z" else 650}}, 0, line)
         if key == "g55":
             return self._reply({"g55": dict(self.g55)}, 0, line)
+        if key == "saf":
+            if val is not None:
+                with self.lock:
+                    self.saf = 1 if val else 0
+                    if not self.saf:
+                        self._report(safe=0)
+                    elif self.lid:
+                        self._report(safe=3, sps=0)
+            return self._reply({"saf": self.saf}, 0, line)
         if key in ("prbr", "prbin"):
             return self._reply({key: val}, 0, line)
         if key in ("estp", "safe"):
@@ -229,6 +258,10 @@ class SimMill:
         g = [float(v) for k, v in words if k == "G"]
         mm = [int(float(v)) for k, v in words if k == "M"]
         vals = {k: float(v) for k, v in words if k not in "GMN"}
+        if any(x not in KNOWN_G for x in g):
+            return self._reply({}, 131, line)  # the firmware drops lines with codes it lacks
+        if any(x not in KNOWN_M for x in mm):
+            return self._reply({}, 132, line)
         if "F" in vals:
             self.feed = vals["F"]
         if 10 in g and vals.get("L") == 20 and vals.get("P") == 2:

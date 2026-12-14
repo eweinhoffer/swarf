@@ -22,6 +22,8 @@ Swarf is an independent project, not affiliated with or endorsed by Bantam Tools
 - **Tool library:** feeds and speeds per cutter, with defaults based on the ones the Bantam
   Tools app uses, editable and saved on your computer.
 - **Mill:** check, preview and run a job with pause, resume and stop.
+- **Spindle and console:** turn the spindle on and off, or send single G-code lines and JSON
+  commands to the mill and read its replies (under "Console and machine log").
 - Try everything on a built-in simulated mill, no machine needed.
 
 Not yet: two-sided boards (flip alignment), tool changes inside one job, and measuring
@@ -69,6 +71,11 @@ outline are cut to its thickness plus 0.05 mm.
 - Stay at the machine with a hand near its E-stop whenever it can move.
 - Swarf's on-screen **Stop** is a controlled stop, not an emergency stop.
 - After an E-stop, Swarf won't move the machine until it has been homed again.
+- **Lid interlock:** the spindle won't start with the lid open. If the lid opens during a job,
+  the mill cuts spindle power and Swarf pauses the job; press Stop and run it again. Moves
+  still work with the lid open. Settings can turn the interlock off (Swarf's checks and the
+  mill's own) for work that won't fit under a closed lid. A red "Lid interlock OFF" stays in
+  the header while it's off.
 - Swarf only accepts connections from the same computer, and ignores commands from other
   websites.
 
@@ -77,6 +84,7 @@ outline are cut to its thickness plus 0.05 mm.
 - **"in use by another program"**: close other machine software, then connect again.
 - **"Not allowed to open"** on Linux: `sudo usermod -aG dialout $USER`, then log out and in.
 - **No machine in the list**: check the cable and power, then press ↻.
+- `--settings-dir FOLDER` keeps the tool library and settings in another folder.
 - Machine logs are saved in `logs/`. They include the control board's ID, so don't post them
   publicly without removing it.
 

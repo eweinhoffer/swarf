@@ -116,6 +116,25 @@ class ServerTests(unittest.TestCase):
         res, raw = self.call("POST", "/api/jog/step", {"axis": "x", "mm": 1})
         self.assertEqual(res.status, 409)  # not homed
         self.assertIn(b"Home", raw)
+        res, raw = self.call("POST", "/api/console", {"line": '{"sys":null}'})
+        self.assertEqual(res.status, 200, raw)
+        self.assertEqual(json.loads(raw)["reply"]["sys"]["fb"], 101.14)
+        res, _ = self.call("POST", "/api/console", {"line": "!"})
+        self.assertEqual(res.status, 409)
+        res, raw = self.call("POST", "/api/spindle/on", {"rpm": 12000})
+        self.assertEqual(res.status, 200, raw)
+        res, _ = self.call("POST", "/api/spindle/off", {})
+        self.assertEqual(res.status, 200)
+        # The interlock setting is saved and set on the mill again at the next connect.
+        res, _ = self.call("POST", "/api/settings/interlock", {"on": False})
+        self.assertEqual(res.status, 200)
+        self.call("POST", "/api/connect", {"port": "sim"})
+        self.assertEqual(self.app.sim.saf, 0)
+        self.assertFalse(self.app.snapshot()["interlock"])
+        res, _ = self.call("POST", "/api/settings/interlock", {"on": "yes"})
+        self.assertEqual(res.status, 409)
+        self.call("POST", "/api/settings/interlock", {"on": True})
+        self.assertEqual(self.app.sim.saf, 1)
         time.sleep(0.1)
 
 
